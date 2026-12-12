@@ -29,24 +29,26 @@ use windows::Win32::UI::Controls::Dialogs::{
 };
 use windows::Win32::UI::Controls::{
     CDDS_ITEMPOSTPAINT, CDDS_ITEMPREPAINT, CDDS_PREPAINT, CDRF_DODEFAULT, CDRF_NEWFONT,
-    CDRF_NOTIFYITEMDRAW, CDRF_NOTIFYPOSTPAINT, EM_SETSEL, ICC_LISTVIEW_CLASSES, ICC_WIN95_CLASSES,
-    INITCOMMONCONTROLSEX, InitCommonControlsEx, LIST_VIEW_ITEM_STATE_FLAGS, LVCF_WIDTH, LVCOLUMNW,
-    LVHITTESTINFO, LVIF_PARAM, LVIF_TEXT, LVIS_FOCUSED, LVIS_SELECTED, LVITEMW, LVM_DELETEALLITEMS,
-    LVM_GETITEMRECT, LVM_HITTEST, LVM_INSERTCOLUMNW, LVM_INSERTITEMW, LVM_SETBKCOLOR,
-    LVM_SETCOLUMNWIDTH, LVM_SETEXTENDEDLISTVIEWSTYLE, LVM_SETITEMSTATE, LVM_SETTEXTBKCOLOR,
-    LVM_SETTEXTCOLOR, LVN_ITEMCHANGED, LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT,
-    LVS_NOCOLUMNHEADER, LVS_REPORT, LVS_SHOWSELALWAYS, LVS_SINGLESEL, NM_CUSTOMDRAW, NM_RCLICK,
-    NMHDR, NMLISTVIEW, NMLVCUSTOMDRAW, ODS_HOTLIGHT, ODS_INACTIVE, ODS_NOACCEL, ODS_SELECTED,
-    SB_GETPARTS, SB_GETRECT, SB_GETTEXTLENGTHW, SB_GETTEXTW, SB_SETPARTS, SB_SETTEXTW,
-    STATUSCLASSNAMEW, TCHITTESTINFO, TCIF_TEXT, TCITEMW, TCM_DELETEITEM, TCM_GETCURSEL,
-    TCM_GETITEMCOUNT, TCM_GETITEMRECT, TCM_HITTEST, TCM_INSERTITEMW, TCM_SETCURSEL, TCM_SETITEMW,
-    TCM_SETMINTABWIDTH, TCM_SETPADDING, TCN_SELCHANGE, WC_LISTVIEWW, WC_TABCONTROLW,
+    CDRF_NOTIFYITEMDRAW, CDRF_NOTIFYPOSTPAINT, EM_GETSEL, EM_REPLACESEL, EM_SETSEL,
+    ICC_LISTVIEW_CLASSES, ICC_WIN95_CLASSES, INITCOMMONCONTROLSEX, InitCommonControlsEx,
+    LIST_VIEW_ITEM_STATE_FLAGS, LVCF_WIDTH, LVCOLUMNW, LVHITTESTINFO, LVIF_PARAM, LVIF_TEXT,
+    LVIS_FOCUSED, LVIS_SELECTED, LVITEMW, LVM_DELETEALLITEMS, LVM_GETITEMRECT, LVM_HITTEST,
+    LVM_INSERTCOLUMNW, LVM_INSERTITEMW, LVM_SETBKCOLOR, LVM_SETCOLUMNWIDTH,
+    LVM_SETEXTENDEDLISTVIEWSTYLE, LVM_SETITEMSTATE, LVM_SETTEXTBKCOLOR, LVM_SETTEXTCOLOR,
+    LVN_ITEMCHANGED, LVS_EX_DOUBLEBUFFER, LVS_EX_FULLROWSELECT, LVS_NOCOLUMNHEADER, LVS_REPORT,
+    LVS_SHOWSELALWAYS, LVS_SINGLESEL, NM_CUSTOMDRAW, NM_RCLICK, NMHDR, NMLISTVIEW, NMLVCUSTOMDRAW,
+    ODS_HOTLIGHT, ODS_INACTIVE, ODS_NOACCEL, ODS_SELECTED, SB_GETPARTS, SB_GETRECT,
+    SB_GETTEXTLENGTHW, SB_GETTEXTW, SB_SETPARTS, SB_SETTEXTW, STATUSCLASSNAMEW, TCHITTESTINFO,
+    TCIF_TEXT, TCITEMW, TCM_DELETEITEM, TCM_GETCURSEL, TCM_GETITEMCOUNT, TCM_GETITEMRECT,
+    TCM_HITTEST, TCM_INSERTITEMW, TCM_SETCURSEL, TCM_SETITEMW, TCM_SETMINTABWIDTH, TCM_SETPADDING,
+    TCN_SELCHANGE, WC_LISTVIEWW, WC_TABCONTROLW,
 };
 use windows::Win32::UI::HiDpi::{
     DPI_AWARENESS_CONTEXT_PER_MONITOR_AWARE_V2, GetDpiForWindow, SetProcessDpiAwarenessContext,
 };
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetKeyState, ReleaseCapture, SetCapture, VK_CONTROL, VK_ESCAPE, VK_MENU, VK_RETURN, VK_SHIFT,
+    GetKeyState, ReleaseCapture, SetCapture, VK_BACK, VK_CONTROL, VK_ESCAPE, VK_LEFT, VK_MENU,
+    VK_PACKET, VK_PROCESSKEY, VK_RETURN, VK_SHIFT,
 };
 use windows::Win32::UI::Shell::{
     BIF_NEWDIALOGSTYLE, BIF_RETURNONLYFSDIRS, BROWSEINFOW, DefSubclassProc, DragAcceptFiles,
@@ -231,6 +233,7 @@ const VK_Z: u16 = 0x5A;
 const VK_F3: u16 = 0x72;
 const VK_F5: u16 = 0x74;
 const VK_N: u16 = 0x4E;
+const VK_O: u16 = 0x4F;
 const VK_S: u16 = 0x53;
 const VK_OEM_4: u16 = 0xDB;
 const VK_OEM_6: u16 = 0xDD;
@@ -1202,6 +1205,11 @@ fn create_accelerators() -> Result<HACCEL> {
         },
         ACCEL {
             fVirt: FVIRTKEY | FCONTROL,
+            key: VK_O,
+            cmd: IDM_FILE_OPEN,
+        },
+        ACCEL {
+            fVirt: FVIRTKEY | FCONTROL,
             key: VK_F,
             cmd: IDM_EDIT_FIND,
         },
@@ -1412,12 +1420,30 @@ fn message_loop(hwnd: HWND, accel: HACCEL) -> Result<()> {
         }
         unsafe {
             if TranslateAcceleratorW(hwnd, accel, &message) == 0 {
-                TranslateMessage(&message);
+                if !is_editor_ctrl_key(hwnd, &message) {
+                    TranslateMessage(&message);
+                }
                 DispatchMessageW(&message);
             }
         }
     }
     Ok(())
+}
+
+// Scintilla handles its own Ctrl commands on WM_KEYDOWN. Translating an
+// unbound combination can also queue a WM_CHAR that replaces the selection
+// with a control character. Keep translation for AltGr, Unicode input,
+// input method editors and native controls.
+fn is_editor_ctrl_key(hwnd: HWND, message: &MSG) -> bool {
+    message.message == WM_KEYDOWN
+        && message.wParam.0 != VK_PACKET.0 as usize
+        && message.wParam.0 != VK_PROCESSKEY.0 as usize
+        && ctrl_without_alt()
+        && get_state(hwnd).is_some_and(|state| doc_index_by_hwnd(state, message.hwnd).is_some())
+}
+
+fn ctrl_without_alt() -> bool {
+    unsafe { GetKeyState(VK_CONTROL.0 as i32) < 0 && GetKeyState(VK_MENU.0 as i32) >= 0 }
 }
 
 fn handle_dialog_key(hwnd: HWND, message: &MSG) -> bool {
@@ -1465,12 +1491,9 @@ fn handle_dialog_key(hwnd: HWND, message: &MSG) -> bool {
         }
         return true;
     }
-    if is_edit
-        && unsafe { GetKeyState(VK_CONTROL.0 as i32) } < 0
-        && unsafe { GetKeyState(VK_MENU.0 as i32) } >= 0
-        && unsafe { GetKeyState(VK_SHIFT.0 as i32) } >= 0
-    {
+    if is_edit && ctrl_without_alt() && unsafe { GetKeyState(VK_SHIFT.0 as i32) } >= 0 {
         match message.wParam.0 as u16 {
+            key if key == VK_BACK.0 => delete_previous_word(message.hwnd),
             VK_A => unsafe {
                 SendMessageW(message.hwnd, EM_SETSEL, WPARAM(0), LPARAM(-1));
             },
@@ -1485,6 +1508,56 @@ fn handle_dialog_key(hwnd: HWND, message: &MSG) -> bool {
         return true;
     }
     false
+}
+
+fn edit_selection(edit: HWND) -> (u32, u32) {
+    let (mut start, mut end) = (0_u32, 0_u32);
+    unsafe {
+        SendMessageW(
+            edit,
+            EM_GETSEL,
+            WPARAM(&mut start as *mut u32 as usize),
+            LPARAM(&mut end as *mut u32 as isize),
+        );
+    }
+    (start, end)
+}
+
+// A standard EDIT control can insert DEL for Ctrl+Backspace. With Ctrl
+// still down, let the control's own Ctrl+Left find the word boundary,
+// then make a single undoable deletion.
+fn delete_previous_word(edit: HWND) {
+    let (start, end) = edit_selection(edit);
+    if start == end {
+        if start == 0 {
+            return;
+        }
+        unsafe {
+            SendMessageW(edit, WM_KEYDOWN, WPARAM(VK_LEFT.0 as usize), LPARAM(1));
+        }
+        let (previous, _) = edit_selection(edit);
+        // In bidirectional text, moving left can advance the logical
+        // position. Never select text after the original caret for deletion.
+        unsafe {
+            SendMessageW(
+                edit,
+                EM_SETSEL,
+                WPARAM(previous.min(end) as usize),
+                LPARAM(end as isize),
+            );
+        }
+        if previous >= end {
+            return;
+        }
+    }
+    unsafe {
+        SendMessageW(
+            edit,
+            EM_REPLACESEL,
+            WPARAM(1),
+            LPARAM(w!("").as_ptr() as isize),
+        );
+    }
 }
 
 unsafe extern "system" fn wndproc(hwnd: HWND, msg: u32, wparam: WPARAM, lparam: LPARAM) -> LRESULT {

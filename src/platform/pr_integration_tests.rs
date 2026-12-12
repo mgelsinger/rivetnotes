@@ -5,9 +5,8 @@ use super::safety_tests::window;
 use super::spellcheck_tests::{TestData, TestWindow};
 use super::*;
 use std::cell::Cell;
-use windows::Win32::UI::Controls::{EM_GETSEL, EM_REPLACESEL};
 use windows::Win32::UI::Input::KeyboardAndMouse::{
-    GetFocus, GetKeyboardState, IsWindowEnabled, SetKeyboardState,
+    GetFocus, GetKeyboardState, IsWindowEnabled, SetKeyboardState, VK_SPACE, VK_U,
 };
 use windows::Win32::UI::WindowsAndMessaging::{
     CopyAcceleratorTableW, GetDlgItem, IsWindow, LB_GETCOUNT, PM_REMOVE, PeekMessageW,
@@ -59,19 +58,6 @@ fn keyboard_test_dialog(main: HWND, class: PCWSTR) -> Result<TestWindow> {
     unsafe { ShowWindow(hwnd, SW_SHOWNOACTIVATE) };
     assert!(unsafe { IsWindowVisible(hwnd) }.as_bool());
     Ok(TestWindow(hwnd))
-}
-
-fn edit_selection(edit: HWND) -> (u32, u32) {
-    let (mut start, mut end) = (0_u32, 0_u32);
-    unsafe {
-        SendMessageW(
-            edit,
-            EM_GETSEL,
-            WPARAM(&mut start as *mut u32 as usize),
-            LPARAM(&mut end as *mut u32 as isize),
-        );
-    }
-    (start, end)
 }
 
 fn dispatch_test_key(main: HWND, target: HWND, key: u16) -> Result<()> {
@@ -145,7 +131,13 @@ unsafe extern "system" fn shortcut_probe(
         let command = (wparam.0 & 0xffff) as u16;
         if matches!(
             command,
-            IDM_EDIT_COPY | IDM_EDIT_CUT | IDM_EDIT_PASTE | IDM_EDIT_FIND | IDM_EDIT_REPLACE
+            IDM_EDIT_COPY
+                | IDM_EDIT_CUT
+                | IDM_EDIT_PASTE
+                | IDM_EDIT_FIND
+                | IDM_EDIT_REPLACE
+                | IDM_FILE_OPEN
+                | IDM_FILE_SAVE
         ) {
             // Observe document shortcuts without opening dialogs or accessing
             // the user's clipboard, including when a field key is misrouted.
@@ -241,6 +233,14 @@ fn dialog_edit_shortcuts_stay_in_the_focused_field() -> Result<()> {
         probe.character.set(0);
         dispatch_test_key(main.0, target, VK_Y)?;
         assert_eq!(probe.character.get(), 0x19);
+        assert_document_unchanged()?;
+
+        set_window_text(target, "12345");
+        unsafe { SendMessageW(target, EM_SETSEL, WPARAM(5), LPARAM(5)) };
+        dispatch_test_key(main.0, target, VK_BACK.0)?;
+        assert_eq!(get_window_text(target)?, "");
+        dispatch_test_key(main.0, target, VK_Z)?;
+        assert_eq!(get_window_text(target)?, "12345");
         assert_document_unchanged()?;
     }
     // The same accelerators must still reach the document when it has focus,
@@ -505,18 +505,23 @@ fn save_extensions_preserve_auto_and_follow_explicit_language() {
 fn accelerator_table_with_f5_can_be_created_repeatedly() -> Result<()> {
     // Run this in both debug and release: PR #12 reported a failure at 35
     // entries in optimized builds. Verify the real table, not a simplified copy.
-    assert!(std::mem::align_of::<AcceleratorEntries<35>>() >= 8);
+    const ENTRY_COUNT: usize = 36;
+    assert!(std::mem::align_of::<AcceleratorEntries<ENTRY_COUNT>>() >= 8);
     assert_eq!(std::mem::size_of::<ACCEL>(), 6);
     for _ in 0..100 {
         let accelerator = create_accelerators()?;
-        let mut entries = AcceleratorEntries([ACCEL::default(); 35]);
+        let mut entries = AcceleratorEntries([ACCEL::default(); ENTRY_COUNT]);
         assert_eq!(entries.0.as_ptr() as usize % 8, 0);
         unsafe {
-            assert_eq!(CopyAcceleratorTableW(accelerator, None), 35);
-            assert_eq!(CopyAcceleratorTableW(accelerator, Some(&mut entries.0)), 35);
+            assert_eq!(CopyAcceleratorTableW(accelerator, None), ENTRY_COUNT as i32);
+            assert_eq!(
+                CopyAcceleratorTableW(accelerator, Some(&mut entries.0)),
+                ENTRY_COUNT as i32
+            );
             assert!(DestroyAcceleratorTable(accelerator).as_bool());
         }
         for (flags, key, command) in [
+            (FVIRTKEY | FCONTROL, VK_O, IDM_FILE_OPEN),
             (FVIRTKEY | FCONTROL, VK_F, IDM_EDIT_FIND),
             (FVIRTKEY | FCONTROL, VK_H, IDM_EDIT_REPLACE),
             (FVIRTKEY, VK_F5, IDM_EDIT_INSERT_DATETIME),
@@ -538,26 +543,149 @@ fn accelerator_table_with_f5_can_be_created_repeatedly() -> Result<()> {
 
 #[test]
 #[ignore = "Requires Windows controls; uses a hidden window and isolated user data"]
-fn find_and_replace_shortcuts_send_commands_without_inserting_control_characters() -> Result<()> {
+fn editor_shortcuts_send_commands_without_inserting_control_characters() -> Result<()> {
     let _lock = session::test_env_lock().lock().unwrap();
     let _data = TestData::new();
     let main = window()?;
     let editor = active_editor(get_state(main.0).unwrap()).unwrap();
-    let document = "Find and Replace must leave this document unchanged";
+    let document = "Shortcuts must leave this document unchanged";
     scintilla::set_text(editor, document)?;
     scintilla::set_selection(editor, 5, 8);
     let probe = ShortcutProbe::new(main.0, editor);
     let _keyboard = TestKeyboardState::new(&[VK_CONTROL.0])?;
-    for (key, command) in [(VK_F, IDM_EDIT_FIND), (VK_H, IDM_EDIT_REPLACE)] {
+    for (key, command) in [
+        (VK_F, IDM_EDIT_FIND),
+        (VK_H, IDM_EDIT_REPLACE),
+        (VK_S, IDM_FILE_SAVE),
+        (VK_O, IDM_FILE_OPEN),
+    ] {
         probe.character.set(0);
         probe.document_command.set(0);
         dispatch_test_key(main.0, editor, key)?;
+        assert_eq!(scintilla::get_text(editor)?, document);
         assert_eq!(probe.document_command.get(), command);
         assert_eq!(probe.character.get(), 0);
-        assert_eq!(scintilla::get_text(editor)?, document);
         assert_eq!(scintilla::selection_start(editor), 5);
         assert_eq!(scintilla::selection_end(editor), 8);
         assert!(get_state(main.0).unwrap().find_dialog.is_none());
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Windows controls; uses a hidden window and isolated user data"]
+fn unbound_editor_shortcuts_preserve_text_and_selection() -> Result<()> {
+    let _lock = session::test_env_lock().lock().unwrap();
+    let _data = TestData::new();
+    let main = window()?;
+    let editor = active_editor(get_state(main.0).unwrap()).unwrap();
+    let document = "Keep this selection";
+    scintilla::set_text(editor, document)?;
+    scintilla::set_savepoint(editor);
+    scintilla::set_selection(editor, 5, 9);
+    // Include Ctrl+I, Ctrl+J and Ctrl+M, which can translate to tab, LF and CR.
+    for modifiers in [&[VK_CONTROL.0][..], &[VK_CONTROL.0, VK_SHIFT.0]] {
+        let _keyboard = TestKeyboardState::new(modifiers)?;
+        for &key in b"BIJMP " {
+            dispatch_test_key(main.0, editor, key as u16)?;
+            assert_eq!(scintilla::get_text(editor)?, document, "key {key:#x}");
+            assert_eq!(scintilla::selection_start(editor), 5);
+            assert_eq!(scintilla::selection_end(editor), 9);
+            assert!(!get_state(main.0).unwrap().docs[0].doc.is_dirty);
+        }
+    }
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Windows controls; uses a hidden window and isolated user data"]
+fn editor_ctrl_commands_and_normal_typing_still_work() -> Result<()> {
+    let _lock = session::test_env_lock().lock().unwrap();
+    let _data = TestData::new();
+    let main = window()?;
+    let editor = active_editor(get_state(main.0).unwrap()).unwrap();
+    scintilla::set_text(editor, "Sample")?;
+    for (modifiers, expected) in [
+        (&[VK_CONTROL.0][..], "sample"),
+        (&[VK_CONTROL.0, VK_SHIFT.0], "SAMPLE"),
+    ] {
+        let _keyboard = TestKeyboardState::new(modifiers)?;
+        scintilla::set_selection(editor, 0, 6);
+        dispatch_test_key(main.0, editor, VK_U.0)?;
+        assert_eq!(scintilla::get_text(editor)?, expected);
+    }
+    scintilla::set_selection(editor, 6, 6);
+    {
+        let _keyboard = TestKeyboardState::new(&[VK_CONTROL.0])?;
+        dispatch_test_key(main.0, editor, VK_BACK.0)?;
+        assert_eq!(scintilla::get_text(editor)?, "");
+    }
+    let _keyboard = TestKeyboardState::new(&[])?;
+    dispatch_test_key(main.0, editor, VK_TAB)?;
+    dispatch_test_key(main.0, editor, VK_SPACE.0)?;
+    dispatch_test_key(main.0, editor, VK_RETURN.0)?;
+    assert_eq!(
+        scintilla::get_text(editor)?,
+        format!("\t {}", scintilla::eol_string(editor))
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Windows controls; uses a hidden window and isolated user data"]
+fn editor_keeps_character_translation_for_altgr_and_input_methods() -> Result<()> {
+    let _lock = session::test_env_lock().lock().unwrap();
+    let _data = TestData::new();
+    let main = window()?;
+    let editor = active_editor(get_state(main.0).unwrap()).unwrap();
+    // Test the translation decision without requiring a particular keyboard layout.
+    let skips_translation = |key: u16| {
+        is_editor_ctrl_key(
+            main.0,
+            &MSG {
+                hwnd: editor,
+                message: WM_KEYDOWN,
+                wParam: WPARAM(key as usize),
+                ..Default::default()
+            },
+        )
+    };
+    let _ctrl = TestKeyboardState::new(&[VK_CONTROL.0])?;
+    assert!(skips_translation(VK_A));
+    assert!(!skips_translation(VK_PACKET.0));
+    assert!(!skips_translation(VK_PROCESSKEY.0));
+    let _altgr = TestKeyboardState::new(&[VK_CONTROL.0, VK_MENU.0])?;
+    assert!(!skips_translation(VK_A));
+    Ok(())
+}
+
+#[test]
+#[ignore = "Requires Windows controls; uses an off-screen dialog and isolated user data"]
+fn dialog_ctrl_backspace_deletes_selection_or_previous_word() -> Result<()> {
+    let _lock = session::test_env_lock().lock().unwrap();
+    let _data = TestData::new();
+    let main = window()?;
+    let _find = keyboard_test_dialog(main.0, FIND_CLASS)?;
+    let state = get_state(main.0).unwrap();
+    let editor = active_editor(state).unwrap();
+    let target = state.find_dialog.as_ref().unwrap().find_edit;
+    scintilla::set_text(editor, "Keep this")?;
+    scintilla::set_selection(editor, 5, 9);
+    unsafe { SetFocus(target) };
+    let _keyboard = TestKeyboardState::new(&[VK_CONTROL.0])?;
+    let original = "one café two";
+    for (start, end, expected) in [(8, 8, "one  two"), (5, 7, "one cé two"), (0, 0, original)] {
+        set_window_text(target, original);
+        unsafe { SendMessageW(target, EM_SETSEL, WPARAM(start), LPARAM(end)) };
+        dispatch_test_key(main.0, target, VK_BACK.0)?;
+        assert_eq!(get_window_text(target)?, expected);
+        if expected != original {
+            dispatch_test_key(main.0, target, VK_Z)?;
+            assert_eq!(get_window_text(target)?, original);
+        }
+        assert_eq!(scintilla::get_text(editor)?, "Keep this");
+        assert_eq!(scintilla::selection_start(editor), 5);
+        assert_eq!(scintilla::selection_end(editor), 9);
     }
     Ok(())
 }
