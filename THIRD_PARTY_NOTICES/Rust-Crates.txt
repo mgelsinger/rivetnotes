@@ -1,7 +1,7 @@
 Rivet Rust dependency attributions
 
 Target: x86_64-pc-windows-msvc
-Cargo.lock SHA-256 (LF line endings): d0f162e642bbdc989220b17c4d4f047001690df0569d42f273db9c436d1068c6
+Cargo.lock SHA-256 (LF line endings): d827428f28e1450682ab24956c63fbd1f879c6830ebfd289a9b7ef948587f4ab
 Third-party packages: 58
 
 This report includes every third-party package returned by locked Cargo
