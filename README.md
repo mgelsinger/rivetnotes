@@ -51,6 +51,13 @@ beside the executable, opt into a [self-contained portable profile](docs/USAGE.m
 Already using Rivet 0.4.23 or later? Open **Help > Check for updates**.
 Earlier versions need one manual installation of a current release.
 
+### What's fixed in 0.4.30
+
+`Ctrl+O` now opens the file picker. Unassigned `Ctrl` and `Ctrl+Shift`
+shortcuts leave your text and selection intact. In search and Go to Line
+fields, `Ctrl+Backspace` deletes the selection or the previous word.
+Use `Ctrl+Z` in the same field to undo the deletion.
+
 ## What it does
 
 | For your everyday work | In Rivet |
@@ -97,8 +104,10 @@ hash before installation. [How updates work](docs/USAGE.md#optional-updates)
 | Next / Previous tab | `Ctrl+Tab` / `Ctrl+Shift+Tab` |
 | Cycle tab placement | `Ctrl+Alt+T` |
 | Find / Replace | `Ctrl+F` / `Ctrl+H` |
+| Find in Files | `Ctrl+Shift+F` |
 | Find next / Previous | `F3` / `Shift+F3` |
 | Go to line | `Ctrl+G` |
+| Delete the previous word | `Ctrl+Backspace` |
 | Insert date/time | `F5` |
 | Uppercase / Lowercase | `Ctrl+Shift+U` / `Ctrl+U` |
 | Zoom in / Out / Reset | `Ctrl+=` / `Ctrl+-` / `Ctrl+0` |
