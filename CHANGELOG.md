@@ -5,6 +5,20 @@ The format is based on Keep a Changelog, and this project adheres to SemVer.
 
 ## [Unreleased]
 
+## [0.4.30] - 2026-12-12
+
+### Fixed
+
+- Ctrl+O opens the file picker. Unassigned Ctrl and Ctrl+Shift shortcuts no
+  longer insert control characters or overwrite selected text in the editor.
+- Ctrl+Backspace in Find, Replace, Find in Files, and Go To Line deletes the
+  selection or previous word instead of inserting a DEL character.
+
+### Maintenance
+
+- Updated the JSON and Ed25519 dependencies to address RustSec advisories.
+  The update format and public verification key are unchanged.
+
 ## [0.4.29] - 2026-10-04
 
 ### Fixed
